@@ -1,6 +1,7 @@
 import os
 import threading
 import socket
+import udp
 
 HOST = "100.105.143.67"
 PORT = 11226
@@ -229,7 +230,8 @@ def resume_session(sock):
 # Main program
 def main():
 
-    threading.Thread(target=p2p_listener, daemon=True).start() # start background listener
+    threading.Thread(target=p2p_listener, daemon=True).start() # start p2p listener
+    threading.Thread(target=udp.udp_listener, daemon=True).start() # start the udp listner
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(10)
@@ -287,6 +289,14 @@ def main():
             elif cmd == "list":
                 send_line(sock, "LIST")
                 show(recv_line(sock))
+
+            # ----- discover -----
+            elif cmd == "discover":
+                peers = udp.discover_peers()
+                if peers:
+                    print("Discovered peers:", ", ".join(peers))
+                else:
+                    print("No peers found.")
 
             # ----- help -----
             elif cmd == "help":
