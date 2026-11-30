@@ -7,6 +7,7 @@ import threading
 from datetime import datetime
 import json 
 import hashlib
+import ipaddress
 import secrets
 import time
 
@@ -67,10 +68,27 @@ def clear_csv():
 # ------------------------------------ P2P INDEXING ------------------------------------
 
 # Record that a peer shares a file (the file itself stays on the peer)
-def share_file(header, owner_ip, user, conn):
-    name, size = header.rsplit(": ", 1)
-    name = os.path.basename(name)
-    size = int(size)
+# header is "<name>: <size>" or "<name>: <size>: <client IP>"
+# If the client sends its own IP, that one is stored; otherwise the IP seen on the connection is used.
+def share_file(header, conn_ip, user, conn):
+    parts = header.split(": ")
+    if len(parts) not in (2, 3):
+        return "ERROR Use: SHARE <Name>: <Size>: <IP>"
+
+    name = os.path.basename(parts[0])
+    if name == "":
+        return "ERROR File name must not be empty"
+    try:
+        size = int(parts[1])
+    except ValueError:
+        return "ERROR Size must be a number"
+
+    owner_ip = conn_ip
+    if len(parts) == 3:
+        try:
+            owner_ip = str(ipaddress.ip_address(parts[2].strip()))
+        except ValueError:
+            return "ERROR Invalid IP address"
 
     with lock:
         with open(CSV_FILE, "a", newline="") as out:

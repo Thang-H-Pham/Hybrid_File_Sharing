@@ -90,6 +90,13 @@ def transfer_file_to_server(sock, path):
 
 # ------------------------------------ P2P FUNCTIONS ------------------------------------
 
+# This computer's own IP: the address it uses to talk to the server (other peers will connect to it)
+def get_my_ip(sock):
+    try:
+        return sock.getsockname()[0]
+    except OSError:
+        return None   # could not find it -> the server will use the IP it sees instead
+
 def share_file_to_server(sock, path):
     path = path.strip().strip('"').strip("'")
     if not os.path.isfile(path):
@@ -101,7 +108,11 @@ def share_file_to_server(sock, path):
 
     size = os.path.getsize(path)
 
-    send_line(sock, f"SHARE {filename}: {size}")
+    my_ip = get_my_ip(sock)
+    if my_ip:
+        send_line(sock, f"SHARE {filename}: {size}: {my_ip}")
+    else:
+        send_line(sock, f"SHARE {filename}: {size}")
     response = recv_line(sock)
     if response.startswith("OK"):
         shared_files[filename] = path   # remember the path only if the server accepted it
