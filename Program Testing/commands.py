@@ -1,4 +1,8 @@
-# 3. Test other commands: list, transfer, share, quit
+# Test other commands: list, transfer, share, quit
+
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # project folder, so this file can also be run directly
 
 import csv
 import os
@@ -173,3 +177,9 @@ def test_quit_after_login(connect):
     register(sock, "alice")
     assert ask(sock, "QUIT") == "BYE"
     assert sock.recv(1) == b""
+
+
+# Run this file directly (python file.py or the Run button) -> runs its tests with pytest
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-v"]))

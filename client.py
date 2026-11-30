@@ -3,7 +3,7 @@ import threading
 import socket
 import udp
 
-HOST = "100.86.14.124"
+HOST = "Your_Computer_IP_Addr"
 PORT = 11226
 BUFFER_SIZE = 4096
 SESSION_FILE = "session.txt"   # where the client keeps its session ID (cookie)

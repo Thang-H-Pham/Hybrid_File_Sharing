@@ -1,4 +1,8 @@
-# 1. Test for user registeration (failure and successfull), both for login and register
+# Test for user registeration (failure and successfull), both for login and register
+
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # project folder, so this file can also be run directly
 
 import json
 
@@ -74,3 +78,9 @@ def test_logout_then_login_again(connect):
     register(sock, "alice", "pw123")
     assert ask(sock, "LOGOUT") == "OK, Logged out successfully."
     assert ask(sock, "LOGIN alice: pw123") == "OK, Welcome back: alice"
+
+
+# Run this file directly (python file.py or the Run button) -> runs its tests with pytest
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-v"]))

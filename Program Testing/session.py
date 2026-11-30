@@ -1,4 +1,8 @@
-# 2. Test Session ID
+# Test Session ID
+
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # project folder, so this file can also be run directly
 
 import server
 from conftest import recv_line, register, ask
@@ -47,3 +51,9 @@ def test_session_while_logged_in(connect):
     sock = connect()
     token = register(sock, "alice")
     assert ask(sock, "SESSION " + token) == "ERROR Already logged in as alice"
+
+
+# Run this file directly (python file.py or the Run button) -> runs its tests with pytest
+if __name__ == "__main__":
+    import pytest
+    raise SystemExit(pytest.main([__file__, "-v"]))
