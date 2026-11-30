@@ -12,6 +12,7 @@ import threading
 import pytest
 
 import client
+from p2p import peer
 import server
 from conftest import send_line, recv_line, register, ask, upload, wait_until
 
@@ -159,9 +160,9 @@ def test_client_share_sends_its_own_ip(connect, tmp_path):
     register(sock, "alice")
     path = tmp_path / "photo.png"
     path.write_bytes(b"12345")
-    assert client.share_file_to_server(sock, str(path)) == "OK Shared photo.png"
-    assert server.peer_files["photo.png"]["ip"] == client.get_my_ip(sock)
-    assert client.shared_files["photo.png"] == str(path)
+    assert peer.share_file_to_server(sock, str(path)) == "OK Shared photo.png"
+    assert server.peer_files["photo.png"]["ip"] == peer.get_my_ip(sock)
+    assert peer.shared_files["photo.png"] == str(path)
 
 
 def test_shared_files_removed_when_peer_disconnects(connect):
@@ -232,8 +233,8 @@ def p2p_listener(monkeypatch):
     s.bind(("", 0))
     port = s.getsockname()[1]
     s.close()
-    monkeypatch.setattr(client, "P2P_PORT", port)
-    threading.Thread(target=client.p2p_listener, daemon=True).start()
+    monkeypatch.setattr(peer, "P2P_PORT", port)
+    threading.Thread(target=peer.p2p_listener, daemon=True).start()
     assert wait_until(lambda: _port_open(port))
 
 
@@ -251,7 +252,7 @@ def test_download_from_another_client(connect, p2p_listener, tmp_path, monkeypat
     register(alice, "alice")
     photo = tmp_path / "photo.png"
     photo.write_bytes(b"PNGDATA123")
-    assert client.share_file_to_server(alice, str(photo)) == "OK Shared photo.png"
+    assert peer.share_file_to_server(alice, str(photo)) == "OK Shared photo.png"
 
     # bob sees it in LIST and downloads it straight from alice
     bob = connect()
@@ -260,7 +261,7 @@ def test_download_from_another_client(connect, p2p_listener, tmp_path, monkeypat
     bob_folder = tmp_path / "bob"
     bob_folder.mkdir()
     monkeypatch.chdir(bob_folder)
-    assert client.download_file(bob, "photo.png") == "OK Downloaded photo.png (10 bytes) as downloaded_photo.png"
+    assert peer.download_file(bob, "photo.png") == "OK Downloaded photo.png (10 bytes) as downloaded_photo.png"
     assert (bob_folder / "downloaded_photo.png").read_bytes() == b"PNGDATA123"
 
 
@@ -285,8 +286,8 @@ def test_client_p2p_port_in_use_does_not_crash(monkeypatch):
     busy = socket.socket()
     busy.bind(("", 0))
     busy.listen(1)
-    monkeypatch.setattr(client, "P2P_PORT", busy.getsockname()[1])
-    client.p2p_listener()                                  # returns with a warning instead of raising
+    monkeypatch.setattr(peer, "P2P_PORT", busy.getsockname()[1])
+    peer.p2p_listener()                                  # returns with a warning instead of raising
     busy.close()
 
 
@@ -303,6 +304,38 @@ def test_quit_after_login(connect):
     register(sock, "alice")
     assert ask(sock, "QUIT") == "BYE"
     assert sock.recv(1) == b""
+
+
+# ----- help menu -----
+
+@pytest.mark.parametrize("logged_in", [False, True])
+def test_help_shows_discover(capsys, logged_in):
+    client.print_help(not logged_in)                       # print_help(True) = not logged in yet
+    assert "discover" in capsys.readouterr().out
+
+
+# ----- server restart wipes everything -----
+
+def test_restart_clears_users_files_and_sessions(connect, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "SESSION_FILE", str(tmp_path / "session.txt"))
+    (tmp_path / "session.txt").write_text("old-session-id")
+
+    sock = connect()
+    token = register(sock, "alice")
+    upload(sock, "notes.txt", b"hello")
+    ask(sock, "SHARE photo.png: 100")
+
+    server.reset_server_data()                             # what happens on every server start/stop
+
+    with open(server.USERS_FILE) as f:
+        assert f.read().strip() == "{}"                    # no accounts
+    with open(server.CSV_FILE) as f:
+        assert f.read() == ""                              # empty file log
+    assert os.listdir(server.FOLDER) == []                 # uploaded files deleted
+    assert not (tmp_path / "session.txt").exists()         # saved login deleted
+    assert server.sessions == {} and server.file_cache == {} and server.peer_files == {}
+    assert ask(connect(), "SESSION " + token) == "ERROR Session expired, please log in"
+    assert ask(connect(), "LOGIN alice: pw123") == "ERROR Invalid username or password"
 
 
 # Run this file directly (python file.py or the Run button) -> runs its tests with pytest
