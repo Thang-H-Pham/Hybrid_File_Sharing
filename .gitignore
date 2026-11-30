@@ -1,2 +1,9 @@
 __pycache__/
 .pytest_cache/
+
+# Server/client data created when the program runs (cleared on every server restart)
+users.json
+files.csv
+session.txt
+server_files/
+downloaded_*

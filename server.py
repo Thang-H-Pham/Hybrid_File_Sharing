@@ -15,6 +15,7 @@ lock = threading.Lock()
 FOLDER = "server_files"
 CSV_FILE = "files.csv"
 USERS_FILE = "users.json"
+SESSION_FILE = "session.txt"   # a client's saved login, if a client runs in this same folder
 SESSION_TIME = 60 * 60   # An amount of valid time (here is set of 1 hour)
 
 sessions = {}            # session ID -> {"user": name, "expires": time}
@@ -84,6 +85,23 @@ def clear_csv():
         open(CSV_FILE, "w").close()
         file_cache.clear()   # the cache starts empty too
         peer_files.clear()
+
+# Start fresh: forget all accounts, sessions, shared files and uploaded files (on every server start and stop)
+def reset_server_data():
+    clear_csv()
+    with lock:
+        sessions.clear()
+        with open(USERS_FILE, "w") as out:     # no accounts
+            json.dump({}, out)
+        if os.path.isdir(FOLDER):              # remove uploaded files
+            for name in os.listdir(FOLDER):
+                path = os.path.join(FOLDER, name)
+                if os.path.isfile(path):
+                    os.remove(path)
+        os.makedirs(FOLDER, exist_ok=True)
+        if os.path.isfile(SESSION_FILE):       # saved login of a client in this folder (no longer valid)
+            os.remove(SESSION_FILE)
+    print("Server data cleared (users, sessions, files)")
 
 # ------------------------------------ P2P INDEXING ------------------------------------
 
@@ -312,15 +330,13 @@ def client_handler(c, addr):
 def main():
     host=""
     port=11226
-    os.makedirs(FOLDER, exist_ok=True)
-    clear_csv()
-    init_users()
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.bind((host, port))
     except OSError:
         print("Could not start: port", port, "is already in use. Is the server already running?")
         return
+    reset_server_data()   # only after the port check, so a 2nd server never wipes a running one
     s.listen(5)
     s.settimeout(1)
     print("Server running on port", port, "(press Ctrl+C to stop)")
@@ -339,7 +355,7 @@ def main():
     except KeyboardInterrupt:
         print("Server stopped")
     finally:
-        clear_csv()
+        reset_server_data()
         s.close()
 
 if __name__ == '__main__':
