@@ -79,16 +79,16 @@ def share_file(header, owner_ip, user, conn):
     print("Shared (P2P)", name, "from", user, "at", owner_ip)
     return "OK Shared " + name
 
-# # Tell the downloader which peer has the file
-# def get_file_ip(filename):
-    # with lock:
-        # info = peer_files.get(filename)
-        # on_server = filename in file_cache
-    # if info is not None:
-        # return "IP " + info["ip"]
-    # if on_server:
-        # return "ERROR " + filename + " is stored on the server, not shared by a peer"
-    # return "ERROR File not found"
+# Tell the downloader which peer has the file
+def get_file_ip(filename):
+    with lock:
+        info = peer_files.get(filename)
+        on_server = filename in file_cache
+    if info is not None:
+        return "IP " + info["ip"]
+    if on_server:
+        return "ERROR " + filename + " is stored on the server, not shared by a peer"
+    return "ERROR File not found"
 
 # Remove every file a peer shared once that peer disconnects
 def remove_peer_files(conn):
