@@ -25,7 +25,10 @@ ssdp_response = (
 def udp_listener():
     serverSocket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     serverSocket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    serverSocket.bind(("", UDP_PORT))
+    try:
+        serverSocket.bind(("", UDP_PORT))
+    except OSError:
+        return   # port busy: this client just won't answer "discover", everything else still works
 
     while True:
         try:
@@ -50,7 +53,7 @@ def discover_peers():
             
             if reply.startswith("HTTP/1.1 200 OK") and SERVICE_TYPE in reply:
                 peers.add(senderAddress[0])
-    except socket.timeout:
+    except OSError:   # timeout (no more replies) or network error: return what was found
         pass
     finally:
         sock.close()

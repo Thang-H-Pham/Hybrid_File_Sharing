@@ -29,19 +29,33 @@ def send_line(c, line):
 
 # ------------------------------------ SHARED FILES' DATA (THE CENTRAL SERVER) ------------------------------------
 
+# Read the size from "<name>: <size>", or None if it is missing, not a number, or negative
+def transfer_size(header):
+    try:
+        size = int(header.rsplit(": ", 1)[1])
+    except (IndexError, ValueError):
+        return None
+    return size if size >= 0 else None
+
 # Save user's file into files.csv
 def save_file(f, header, user):
-    name, size = header.rsplit(": ", 1)
-    name = os.path.basename(name)
-    size = int(size)
+    size = transfer_size(header)
+    if size is None:
+        return "ERROR Use: TRANSFER <Name>: <Size>"
+    name = os.path.basename(header.rsplit(": ", 1)[0])
 
     data = f.read(size)
     if len(data) < size:
         return "ERROR Upload incomplete"
+    if name == "":
+        return "ERROR File name must not be empty"
 
     with lock:
-        with open(os.path.join(FOLDER, name), "wb") as out:
-            out.write(data)
+        try:
+            with open(os.path.join(FOLDER, name), "wb") as out:
+                out.write(data)
+        except OSError:
+            return "ERROR Invalid file name: " + name
         with open(CSV_FILE, "a", newline="") as out:
             csv.writer(out).writerow([name, size, datetime.now().strftime("%Y-%m-%d %H:%M:%S")])
         file_cache[name] = user   # keep the cache up to date, with who shared it
@@ -50,12 +64,19 @@ def save_file(f, header, user):
     return "OK Received " + name
 
 # List all shared files with the name of the person who shared each one (read from memory, not from files.csv)
+# Files uploaded to the server and files shared by peers (P2P) are both shown
 def list_files():
     with lock:
         server_names = sorted(name + " (" + user + ")" for name, user in file_cache.items())
-    if not server_names:
+        peer_names = sorted(name + " (" + info["user"] + ")" for name, info in peer_files.items())
+    parts = []
+    if server_names:
+        parts.append("On server: " + ", ".join(server_names))
+    if peer_names:
+        parts.append("Shared by peers: " + ", ".join(peer_names))
+    if not parts:
         return "No files available"
-    return "On server: " + ", ".join(server_names)
+    return " | ".join(parts)
 
 # Clear files.csv for new server
 def clear_csv():
@@ -259,7 +280,7 @@ def client_handler(c, addr):
             # ----- everything else needs a login -----
             elif user is None:
                 if line.startswith("TRANSFER "):
-                    f.read(int(line.rsplit(": ", 1)[1]))  
+                    f.read(transfer_size(line[9:]) or 0)   # skip the file bytes the client sends anyway
                 send_line(c, "ERROR Please log in first")
 
             # ----- log out: forget the session ID -----
@@ -276,11 +297,11 @@ def client_handler(c, addr):
                 send_line(c, save_file(f, line[9:], user))
             elif line.startswith("SHARE "):
                 send_line(c, share_file(line[6:], addr[0], user, addr))
-            # elif line.startswith("GET_IP "):
-                # send_line(c, get_file_ip(line[7:]))
+            elif line.startswith("GET_IP "):
+                send_line(c, get_file_ip(line[7:]))
             else:
                 send_line(c, "ERROR Unknown command")
-    except (ConnectionError, ValueError):
+    except (OSError, ValueError):   # connection lost or bad data: end this client only, never the server
         pass
     remove_peer_files(addr)   # this peer is offline now
     c.close()
@@ -295,7 +316,11 @@ def main():
     clear_csv()
     init_users()
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.bind((host, port))
+    try:
+        s.bind((host, port))
+    except OSError:
+        print("Could not start: port", port, "is already in use. Is the server already running?")
+        return
     s.listen(5)
     s.settimeout(1)
     print("Server running on port", port, "(press Ctrl+C to stop)")
