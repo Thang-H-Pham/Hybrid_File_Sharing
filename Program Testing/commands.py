@@ -7,6 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import csv
 import os
 import socket
+import threading
 
 import pytest
 
@@ -62,12 +63,19 @@ def test_list_same_name_shows_latest_uploader(connect):
     assert ask(alice, "LIST") == "On server: same.txt (bob)"
 
 
-@pytest.mark.xfail(reason="LIST only shows uploaded files, not P2P shared files yet")
 def test_list_shows_p2p_shared_files(connect):
     sock = connect()
     register(sock, "alice")
     ask(sock, "SHARE photo.png: 100")
-    assert "photo.png" in ask(sock, "LIST")
+    assert ask(sock, "LIST") == "Shared by peers: photo.png (alice)"
+
+
+def test_list_shows_server_and_p2p_files(connect):
+    sock = connect()
+    register(sock, "alice")
+    upload(sock, "notes.txt", b"hi")
+    ask(sock, "SHARE photo.png: 100")
+    assert ask(sock, "LIST") == "On server: notes.txt (alice) | Shared by peers: photo.png (alice)"
 
 
 # ----- transfer -----
@@ -162,6 +170,124 @@ def test_shared_files_removed_when_peer_disconnects(connect):
     ask(sock, "SHARE photo.png: 100")
     sock.close()
     assert wait_until(lambda: "photo.png" not in server.peer_files)
+
+
+# ----- bad TRANSFER input (must give an error, never crash the server) -----
+
+def test_transfer_without_size_before_login_does_not_crash(connect):
+    sock = connect()
+    assert ask(sock, "TRANSFER foo") == "ERROR Please log in first"
+    assert ask(sock, "QUIT") == "BYE"
+
+
+@pytest.mark.parametrize("line, data, error", [
+    ("TRANSFER foo", b"", "ERROR Use: TRANSFER <Name>: <Size>"),
+    ("TRANSFER a.txt: -5", b"", "ERROR Use: TRANSFER <Name>: <Size>"),
+    ("TRANSFER a.txt: abc", b"", "ERROR Use: TRANSFER <Name>: <Size>"),
+    ("TRANSFER : 3", b"abc", "ERROR File name must not be empty"),
+])
+def test_transfer_bad_input_gives_error(connect, line, data, error):
+    sock = connect()
+    register(sock, "alice")
+    send_line(sock, line)
+    sock.sendall(data)
+    assert recv_line(sock) == error
+    assert ask(sock, "LIST") == "No files available"       # still connected
+
+
+@pytest.mark.skipif(os.name != "nt", reason="'?' is only an invalid file name on Windows")
+def test_transfer_invalid_windows_name_gives_error(connect):
+    sock = connect()
+    register(sock, "alice")
+    assert upload(sock, "bad?name.txt", b"abc") == "ERROR Invalid file name: bad?name.txt"
+    assert ask(sock, "LIST") == "No files available"
+
+
+# ----- download: GET_IP on the server + P2P between two clients -----
+
+def test_get_ip_of_shared_file(connect):
+    sock = connect()
+    register(sock, "alice")
+    ask(sock, "SHARE photo.png: 100: 100.64.0.7")
+    assert ask(sock, "GET_IP photo.png") == "IP 100.64.0.7"
+
+
+def test_get_ip_unknown_file(connect):
+    sock = connect()
+    register(sock, "alice")
+    assert ask(sock, "GET_IP nothing.txt") == "ERROR File not found"
+
+
+def test_get_ip_of_file_on_server(connect):
+    sock = connect()
+    register(sock, "alice")
+    upload(sock, "notes.txt", b"hi")
+    assert ask(sock, "GET_IP notes.txt") == "ERROR notes.txt is stored on the server, not shared by a peer"
+
+
+@pytest.fixture
+def p2p_listener(monkeypatch):
+    # Run the client's P2P listener on a free port (not the real 11926)
+    s = socket.socket()
+    s.bind(("", 0))
+    port = s.getsockname()[1]
+    s.close()
+    monkeypatch.setattr(client, "P2P_PORT", port)
+    threading.Thread(target=client.p2p_listener, daemon=True).start()
+    assert wait_until(lambda: _port_open(port))
+
+
+def _port_open(port):
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.2).close()
+        return True
+    except OSError:
+        return False
+
+
+def test_download_from_another_client(connect, p2p_listener, tmp_path, monkeypatch):
+    # alice shares a file from "her computer"
+    alice = connect()
+    register(alice, "alice")
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(b"PNGDATA123")
+    assert client.share_file_to_server(alice, str(photo)) == "OK Shared photo.png"
+
+    # bob sees it in LIST and downloads it straight from alice
+    bob = connect()
+    register(bob, "bob")
+    assert ask(bob, "LIST") == "Shared by peers: photo.png (alice)"
+    bob_folder = tmp_path / "bob"
+    bob_folder.mkdir()
+    monkeypatch.chdir(bob_folder)
+    assert client.download_file(bob, "photo.png") == "OK Downloaded photo.png (10 bytes) as downloaded_photo.png"
+    assert (bob_folder / "downloaded_photo.png").read_bytes() == b"PNGDATA123"
+
+
+# ----- the client program must not crash -----
+
+def test_client_transfer_unreadable_file_does_not_crash(connect, tmp_path, monkeypatch):
+    sock = connect()
+    register(sock, "alice")
+    locked = tmp_path / "locked.txt"
+    locked.write_text("x")
+
+    def fake_open(path, *args, **kwargs):          # pretend another program has the file locked
+        raise PermissionError(13, "Permission denied", path)
+    monkeypatch.setattr(client, "open", fake_open, raising=False)
+
+    assert client.transfer_file_to_server(sock, str(locked)).startswith("ERROR, Cannot read file")
+    monkeypatch.undo()
+    assert ask(sock, "LIST") == "No files available"       # server is not left waiting for bytes
+
+
+def test_client_p2p_port_in_use_does_not_crash(monkeypatch):
+    busy = socket.socket()
+    busy.bind(("", 0))
+    busy.listen(1)
+    monkeypatch.setattr(client, "P2P_PORT", busy.getsockname()[1])
+    client.p2p_listener()                                  # returns with a warning instead of raising
+    busy.close()
 
 
 # ----- quit -----

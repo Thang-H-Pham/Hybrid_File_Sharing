@@ -3,7 +3,7 @@ import threading
 import socket
 import udp
 
-HOST = "Your_Computer_IP_Addr"
+HOST = "100.105.143.67"   # the server computer (Tailscale IP)
 PORT = 11226
 BUFFER_SIZE = 4096
 SESSION_FILE = "session.txt"   # where the client keeps its session ID (cookie)
@@ -80,9 +80,15 @@ def transfer_file_to_server(sock, path):
 
     size = os.path.getsize(path)
 
+    # Open the file before telling the server, so an unreadable file never leaves the server waiting
+    try:
+        f = open(path, "rb")
+    except OSError:
+        return "ERROR, Cannot read file (is it open in another program?): " + path
+
     send_line(sock, "TRANSFER " + filename + ": " + str(size))
 
-    with open(path, "rb") as f:
+    with f:
         chunk = f.read(BUFFER_SIZE)
         while chunk:
             sock.sendall(chunk)
@@ -138,7 +144,12 @@ def send_shared_file(conn):
 def p2p_listener():
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("0.0.0.0", P2P_PORT))
+    try:
+        listener.bind(("0.0.0.0", P2P_PORT))
+    except OSError:
+        print("[Warning] P2P port", P2P_PORT, "is already in use (another client on this computer?). "
+              "Others can't download files you share from this window.")
+        return
     listener.listen(5)
 
     while True:
